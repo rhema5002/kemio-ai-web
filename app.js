@@ -604,6 +604,7 @@ async function speakLiveReply(rawText) {
   const clean = typeof cleanSpeechText === "function" ? cleanSpeechText(rawText) : String(rawText || "").trim();
   if (!clean || !liveActive) return;
   try {
+    if (!window.KEMIO_ENABLE_LIVE_TTS) throw new Error("TTS disabled");
     const ttsRes = await fetch(`${API_BASE}/tts`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
