@@ -498,13 +498,153 @@ async function toggleMicRecord() {
   speechRec.onend = () => { isRecording = false; btn.classList.remove("recording"); if (finalTranscript.trim()) sendMessage(); };
   speechRec.start();
 }
+let liveAbortCtrl = null;
+let liveMuted = false;
+let liveHistory = [];
+let liveVisionStream = null;
+let liveVisionMode = null; // "camera" | "screen" | null
+let liveNoiseFloor = 12;
+let liveVoiceEnergy = 0;
+
+function ensureLiveControls(ov) {
+  if (!ov || ov.querySelector("#live-controls-bar")) return;
+  const sub = document.createElement("div");
+  sub.id = "live-caption";
+  sub.style.cssText = "max-width:560px;min-height:48px;margin:14px auto 0;padding:0 20px;text-align:center;font-size:15px;line-height:1.45;color:rgba(255,255,255,0.88);";
+
+  const preview = document.createElement("video");
+  preview.id = "live-vision-preview";
+  preview.autoplay = true;
+  preview.muted = true;
+  preview.playsInline = true;
+  preview.style.cssText = "display:none;width:160px;height:110px;object-fit:cover;border-radius:14px;margin:12px auto 0;border:1px solid rgba(255,255,255,0.2);";
+
+  const bar = document.createElement("div");
+  bar.id = "live-controls-bar";
+  bar.style.cssText = "display:flex;gap:12px;flex-wrap:wrap;justify-content:center;align-items:center;margin-top:20px;";
+  bar.innerHTML = `
+    <button type="button" id="live-mute-btn" onclick="toggleLiveMute()" style="padding:10px 16px;border-radius:999px;border:1px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.08);color:#fff;font-size:14px;cursor:pointer;">Mute</button>
+    <button type="button" id="live-cam-btn" onclick="toggleLiveVision('camera')" style="padding:10px 16px;border-radius:999px;border:1px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.08);color:#fff;font-size:14px;cursor:pointer;">Camera</button>
+    <button type="button" id="live-screen-btn" onclick="toggleLiveVision('screen')" style="padding:10px 16px;border-radius:999px;border:1px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.08);color:#fff;font-size:14px;cursor:pointer;">Share Screen</button>
+  `;
+  const st = document.getElementById("live-status");
+  if (st && st.parentNode) {
+    st.parentNode.insertBefore(preview, st.nextSibling);
+    st.parentNode.insertBefore(sub, preview.nextSibling);
+    st.parentNode.insertBefore(bar, sub.nextSibling);
+  } else {
+    ov.appendChild(preview);
+    ov.appendChild(sub);
+    ov.appendChild(bar);
+  }
+}
+
+function toggleLiveMute() {
+  liveMuted = !liveMuted;
+  if (liveStream) liveStream.getAudioTracks().forEach(t => { t.enabled = !liveMuted; });
+  const btn = document.getElementById("live-mute-btn");
+  const st = document.getElementById("live-status");
+  if (btn) btn.textContent = liveMuted ? "Unmute" : "Mute";
+  if (liveMuted) {
+    try { liveRec?.abort(); } catch {}
+    if (st) st.textContent = "Paused (Muted)";
+  } else if (liveActive) {
+    listenLiveTurn();
+  }
+}
+
+async function toggleLiveVision(mode) {
+  const prev = document.getElementById("live-vision-preview");
+  const camBtn = document.getElementById("live-cam-btn");
+  const scrBtn = document.getElementById("live-screen-btn");
+  if (liveVisionStream) {
+    liveVisionStream.getTracks().forEach(t => t.stop());
+    liveVisionStream = null;
+    const wasSame = liveVisionMode === mode;
+    liveVisionMode = null;
+    if (prev) { prev.srcObject = null; prev.style.display = "none"; }
+    if (camBtn) camBtn.textContent = "Camera";
+    if (scrBtn) scrBtn.textContent = "Share Screen";
+    if (wasSame) return;
+  }
+  try {
+    liveVisionStream = mode === "screen"
+      ? await navigator.mediaDevices.getDisplayMedia({ video: true })
+      : await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    liveVisionMode = mode;
+    if (prev) { prev.srcObject = liveVisionStream; prev.style.display = "block"; }
+    if (camBtn) camBtn.textContent = mode === "camera" ? "Stop Camera" : "Camera";
+    if (scrBtn) scrBtn.textContent = mode === "screen" ? "Stop Screen" : "Share Screen";
+  } catch (err) {
+    console.warn("Live vision error:", err);
+  }
+}
+
+function captureLiveFrameBase64() {
+  const prev = document.getElementById("live-vision-preview");
+  if (!liveVisionStream || !prev || prev.videoWidth === 0) return null;
+  const c = document.createElement("canvas");
+  const scale = Math.min(1, 768 / prev.videoWidth);
+  c.width = Math.round(prev.videoWidth * scale);
+  c.height = Math.round(prev.videoHeight * scale);
+  c.getContext("2d").drawImage(prev, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.72);
+}
+
+function interruptLiveReply() {
+  if (liveAbortCtrl) { try { liveAbortCtrl.abort(); } catch {} liveAbortCtrl = null; }
+  if ("speechSynthesis" in window) { try { speechSynthesis.cancel(); } catch {} }
+  if (window.kemioLiveAudio) {
+    try { window.kemioLiveAudio.pause(); window.kemioLiveAudio.src = ""; } catch {}
+    window.kemioLiveAudio = null;
+  }
+}
+
+async function speakLiveReply(rawText) {
+  const clean = typeof cleanSpeechText === "function" ? cleanSpeechText(rawText) : String(rawText || "").trim();
+  if (!clean || !liveActive) return;
+  try {
+    const ttsRes = await fetch(`${API_BASE}/tts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: clean }),
+    });
+    if (ttsRes.ok) {
+      const data = await ttsRes.json();
+      if (data?.audio_url && liveActive) {
+        const audio = new Audio(window.kemioClient ? window.kemioClient.resolveUrl(data.audio_url) : data.audio_url);
+        window.kemioLiveAudio = audio;
+        await new Promise((resolve) => {
+          audio.onended = resolve;
+          audio.onerror = resolve;
+          audio.play().catch(resolve);
+        });
+        window.kemioLiveAudio = null;
+        return;
+      }
+    }
+  } catch {}
+  if (!liveActive || !("speechSynthesis" in window)) return;
+  await new Promise((resolve) => {
+    const u = new SpeechSynthesisUtterance(clean);
+    u.rate = 1.04;
+    u.onend = resolve;
+    u.onerror = resolve;
+    speechSynthesis.speak(u);
+  });
+}
+
 async function startLiveMode() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const ov = document.getElementById("live-overlay");
   const st = document.getElementById("live-status");
-  if (ov) { ov.classList.add("open"); ov.style.display = "flex"; }
+  if (ov) {
+    ov.classList.add("open");
+    ov.style.display = "flex";
+    ensureLiveControls(ov);
+  }
   if (!SR) {
-    if (st) st.textContent = "Voice mode requires Chrome or Edge.";
+    if (st) st.textContent = "Live mode requires Chrome or Edge.";
     return;
   }
   try {
@@ -516,6 +656,9 @@ async function startLiveMode() {
       },
     });
     liveActive = true;
+    liveMuted = false;
+    liveHistory = [];
+    liveNoiseFloor = 12;
     listenLiveTurn();
   } catch (err) {
     liveActive = false;
@@ -527,30 +670,52 @@ async function startLiveMode() {
     console.warn("Live mode mic error:", err);
   }
 }
-let liveAbortCtrl = null;
-function interruptLiveReply() {
-  if (liveAbortCtrl) { try { liveAbortCtrl.abort(); } catch {} liveAbortCtrl = null; }
-  if ("speechSynthesis" in window) { try { speechSynthesis.cancel(); } catch {} }
-}
+
 function stopLiveMode() {
-  liveActive = false; interruptLiveReply(); if (liveAnimId) cancelAnimationFrame(liveAnimId);
+  liveActive = false;
+  liveMuted = false;
+  interruptLiveReply();
+  if (liveAnimId) cancelAnimationFrame(liveAnimId);
   if (liveRec) { try { liveRec.abort(); } catch {} liveRec = null; }
-  if (liveStream) liveStream.getTracks().forEach(t => t.stop());
-  if (liveAudioCtx) liveAudioCtx.close().catch(() => {});
-  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  if (liveStream) { liveStream.getTracks().forEach(t => t.stop()); liveStream = null; }
+  if (liveVisionStream) { liveVisionStream.getTracks().forEach(t => t.stop()); liveVisionStream = null; }
+  liveVisionMode = null;
+  if (liveAudioCtx) { liveAudioCtx.close().catch(() => {}); liveAudioCtx = null; }
+  const prev = document.getElementById("live-vision-preview");
+  if (prev) { prev.srcObject = null; prev.style.display = "none"; }
   const ov = document.getElementById("live-overlay");
   if (ov) { ov.classList.remove("open", "active", "visible"); ov.style.display = ""; }
 }
+
 function listenLiveTurn() {
-  if (!liveActive) return;
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition, st = document.getElementById("live-status"), orb = document.getElementById("live-orb");
-  st.textContent = "Listening...";
-  if (!liveAudioCtx || liveAudioCtx.state === "closed") {
+  if (!liveActive || liveMuted) return;
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const st = document.getElementById("live-status");
+  const cap = document.getElementById("live-caption");
+  const orb = document.getElementById("live-orb");
+  if (st) st.textContent = "Listening...";
+
+  if ((!liveAudioCtx || liveAudioCtx.state === "closed") && liveStream) {
     liveAudioCtx = new AudioContext();
-    const src = liveAudioCtx.createMediaStreamSource(liveStream), analyser = liveAudioCtx.createAnalyser();
-    analyser.fftSize = 512; src.connect(analyser); const data = new Uint8Array(analyser.frequencyBinCount);
-    (function tick() { if (!liveActive) return; analyser.getByteFrequencyData(data); const avg = data.reduce((a, b) => a + b, 0) / data.length; orb.style.transform = `scale(${(1 + Math.min(avg / 80, 0.3)).toFixed(2)})`; liveAnimId = requestAnimationFrame(tick); })();
+    const src = liveAudioCtx.createMediaStreamSource(liveStream);
+    const analyser = liveAudioCtx.createAnalyser();
+    analyser.fftSize = 512;
+    src.connect(analyser);
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    (function tick() {
+      if (!liveActive) return;
+      analyser.getByteFrequencyData(data);
+      const avg = data.reduce((a, b) => a + b, 0) / data.length;
+      liveVoiceEnergy = avg;
+      const isSpeakingNow = Boolean(liveAbortCtrl || window.kemioLiveAudio || speechSynthesis.speaking);
+      if (!isSpeakingNow && avg < liveNoiseFloor + 10) {
+        liveNoiseFloor = liveNoiseFloor * 0.94 + avg * 0.06;
+      }
+      if (orb) orb.style.transform = `scale(${(1 + Math.min(avg / 75, 0.35)).toFixed(2)})`;
+      liveAnimId = requestAnimationFrame(tick);
+    })();
   }
+
   const ov = document.getElementById("live-overlay");
   if (ov && !ov.dataset.bargeBound) {
     ov.dataset.bargeBound = "1";
@@ -562,21 +727,13 @@ function listenLiveTurn() {
       listenLiveTurn();
     });
   }
-  liveRec = new SR(); liveRec.lang = "en-US"; liveRec.interimResults = true; liveRec.continuous = false;
-  let heardText = "", interrupted = false;
-  let liveNoiseAvg = 0;
-  const origTick = analyser => {
-    const data = new Uint8Array(analyser.frequencyBinCount);
-    (function tick() {
-      if (!liveActive) return;
-      analyser.getByteFrequencyData(data);
-      const avg = data.reduce((a, b) => a + b, 0) / data.length;
-      liveNoiseAvg = liveNoiseAvg * 0.85 + avg * 0.15;
-      orb.style.transform = `scale(${(1 + Math.min(avg / 80, 0.3)).toFixed(2)})`;
-      liveAnimId = requestAnimationFrame(tick);
-    })();
-  };
-  void origTick;
+
+  liveRec = new SR();
+  liveRec.lang = "en-US";
+  liveRec.interimResults = true;
+  liveRec.continuous = false;
+  let heardText = "";
+
   liveRec.onresult = e => {
     let interim = "";
     let bestConf = 0;
@@ -587,67 +744,94 @@ function listenLiveTurn() {
       bestConf = Math.max(bestConf, alt.confidence || 0);
       if (e.results[i].isFinal) {
         heardText += t;
-        if (t.trim().split(/\s+/).length >= 2 || t.trim().length >= 6) hasFinalSpeech = true;
+        if (t.trim().length >= 3) hasFinalSpeech = true;
       } else {
         interim += t;
       }
     }
     const liveText = (heardText || interim).trim();
     const wordCount = liveText ? liveText.split(/\s+/).length : 0;
-    const looksLikeVoice = (hasFinalSpeech && (bestConf === 0 || bestConf >= 0.45)) || (wordCount >= 2 && (bestConf === 0 || bestConf >= 0.5));
-    if (liveAbortCtrl && looksLikeVoice) {
-      interrupted = true;
+    const aboveNoise = liveVoiceEnergy > liveNoiseFloor + 7;
+    const isReplying = Boolean(liveAbortCtrl || window.kemioLiveAudio || speechSynthesis.speaking);
+    const looksLikeVoice = (hasFinalSpeech && (bestConf === 0 || bestConf >= 0.45)) ||
+      (wordCount >= 2 && aboveNoise && (bestConf === 0 || bestConf >= 0.5));
+
+    if (isReplying && looksLikeVoice) {
       interruptLiveReply();
     }
-    st.textContent = liveText || "Listening...";
+    if (st) st.textContent = liveText || "Listening...";
   };
+
   liveRec.onerror = (ev) => {
     const code = ev?.error || "unknown";
-    if (st && liveActive) st.textContent = code === "not-allowed" ? "Mic permission blocked." : `Mic: ${code}`;
-    if (liveActive && code !== "not-allowed") setTimeout(listenLiveTurn, 500);
+    if (st && liveActive && code !== "no-speech" && code !== "aborted") {
+      st.textContent = code === "not-allowed" ? "Mic permission blocked." : `Mic: ${code}`;
+    }
+    if (liveActive && !liveMuted && code !== "not-allowed") {
+      setTimeout(listenLiveTurn, 350);
+    }
   };
+
   liveRec.onend = async () => {
-    if (!liveActive) return;
+    if (!liveActive || liveMuted) return;
     const spokenText = heardText.trim();
     if (!spokenText) { listenLiveTurn(); return; }
+
     interruptLiveReply();
     const ctrl = new AbortController();
     liveAbortCtrl = ctrl;
-    interrupted = false;
-    st.textContent = "Replying...";
+    if (st) st.textContent = "Thinking...";
+    if (cap) cap.textContent = `You: ${spokenText}`;
+
+    const frame = captureLiveFrameBase64();
+    const sysPrompt = spokenText + "\n[Live voice conversation: reply naturally in 1-3 concise spoken sentences. No markdown, lists, emojis, or thinking tags.]";
+    liveHistory.push({ role: "user", content: sysPrompt });
+    if (liveHistory.length > 10) liveHistory = liveHistory.slice(-10);
+
+    setTimeout(() => { if (liveActive && !liveMuted) listenLiveTurn(); }, 250);
+
     try {
-      const prompt = spokenText + "\n[Reply directly in 1-2 short sentences. No thinking tags.]";
+      const payload = {
+        message: sysPrompt,
+        messages: liveHistory,
+        tier: "fast",
+        enable_thinking: false,
+        max_tokens: 220,
+        voice_reply: false,
+      };
+      if (frame) payload.image = frame;
+
       const res = await fetch(`${API_BASE}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: ctrl.signal,
-        body: JSON.stringify({
-          message: prompt,
-          messages: [{ role: "user", content: prompt }],
-          voice_reply: false,
-          enable_thinking: false,
-          thinking: false,
-          max_tokens: 180,
-        }),
+        body: JSON.stringify(payload),
       });
-      const d = await res.json();
-      if (!liveActive || ctrl.signal.aborted || interrupted) return;
-      const raw = d.reply || d.detail || "";
-      const reply = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/<think>[\s\S]*$/gi, "").trim();
-      st.textContent = reply || "Listening...";
-      if (liveActive) setTimeout(() => { if (liveActive && !liveAbortCtrl) listenLiveTurn(); }, 400);
+      const data = await res.json();
+      const rawReply = data.reply || data.response || data.message || "";
+      const cleanReply = typeof cleanSpeechText === "function" ? cleanSpeechText(rawReply) : rawReply;
+
+      if (!liveActive || ctrl.signal.aborted) return;
+      liveAbortCtrl = null;
+      liveHistory.push({ role: "assistant", content: cleanReply });
+      if (st) st.textContent = "Speaking...";
+      if (cap) cap.textContent = cleanReply;
+      await speakLiveReply(cleanReply);
+      if (liveActive && !liveMuted && st) st.textContent = "Listening...";
     } catch (err) {
-      if (err?.name === "AbortError" || interrupted) {
-        if (liveActive) listenLiveTurn();
-        return;
+      if (err?.name !== "AbortError") {
+        console.warn("Live reply error:", err);
+        if (st && liveActive) st.textContent = "Connection hiccup. Listening...";
       }
-      st.textContent = "Error: " + err.message;
-      setTimeout(() => { if (liveActive) listenLiveTurn(); }, 1500);
-    } finally {
-      if (liveAbortCtrl === ctrl) liveAbortCtrl = null;
+      liveAbortCtrl = null;
     }
   };
-  liveRec.start();
+
+  try {
+    liveRec.start();
+  } catch {
+    setTimeout(listenLiveTurn, 400);
+  }
 }
 function classifyPromptTier(text, hasFiles = false) {
   const clean = String(text || "").trim();
