@@ -762,6 +762,18 @@ function listenLiveTurn() {
   liveRec.interimResults = true;
   liveRec.continuous = false;
   let heardText = "";
+  let gotStart = false;
+  const stallTimer = setTimeout(() => {
+    if (!liveActive || liveMuted || gotStart) return;
+    if (st) st.textContent = "Mic stalled, retrying...";
+    try { liveRec?.abort(); } catch {}
+    listenLiveTurn();
+  }, 4000);
+  liveRec.onstart = () => {
+    gotStart = true;
+    clearTimeout(stallTimer);
+    if (st && liveActive && !liveMuted && !liveAbortCtrl) st.textContent = "Listening...";
+  };
 
   liveRec.onresult = e => {
     let interim = "";
@@ -792,6 +804,7 @@ function listenLiveTurn() {
   };
 
   liveRec.onerror = (ev) => {
+    clearTimeout(stallTimer);
     const code = ev?.error || "unknown";
     if (st && liveActive && code !== "no-speech" && code !== "aborted") {
       st.textContent = code === "not-allowed" ? "Mic permission blocked." : `Mic: ${code}`;
@@ -802,6 +815,7 @@ function listenLiveTurn() {
   };
 
   liveRec.onend = async () => {
+    clearTimeout(stallTimer);
     if (!liveActive || liveMuted) return;
     const spokenText = heardText.trim();
     if (!spokenText) { listenLiveTurn(); return; }
@@ -836,6 +850,7 @@ function listenLiveTurn() {
         signal: ctrl.signal,
         body: JSON.stringify(payload),
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const rawReply = data.reply || data.response || data.message || "";
       const cleanReply = typeof cleanSpeechText === "function" ? cleanSpeechText(rawReply) : rawReply;
@@ -850,7 +865,7 @@ function listenLiveTurn() {
     } catch (err) {
       if (err?.name !== "AbortError") {
         console.warn("Live reply error:", err);
-        if (st && liveActive) st.textContent = "Connection hiccup. Listening...";
+        if (st && liveActive) st.textContent = `Reply error (${err?.message || "network"}). Listening...`;
       }
       liveAbortCtrl = null;
     }
