@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="theme-color" content="#0b0b0d" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect x=%272%27 y=%272%27 width=%2728%27 height=%2728%27 rx=%277%27 fill=%27%2309090b%27 stroke=%27%23f4f4f5%27 stroke-width=%272.4%27/%3E%3Cpath d=%27M11.5 9.5V22.5M11.5 16L20.5 9.5M14.8 13.7L21 22.5%27 fill=%27none%27 stroke=%27%23f4f4f5%27 stroke-width=%272.8%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3C/svg%3E" />
+<link rel="shortcut icon" href="/favicon.svg" />
+<title>Kemio</title>
+<link rel="stylesheet" href="style.css" />
+<style id="kemio-no-avatars">
+  .avatar, .msg-avatar, .user-avatar, .bot-avatar, .assistant-avatar,
+  [class*="avatar"], [data-avatar] {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+</style>
+<style id="kemio-bubble-align">
+  #messages, #chat-messages, .messages, .chat-messages {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 14px !important;
+    padding-inline: 16px !important;
+  }
+  .message, .msg, .chat-row, .message-row {
+    display: flex !important;
+    flex-direction: column !important;
+    max-width: 100% !important;
+    gap: 6px !important;
+    margin: 0 !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+  .message.user, .msg.user, .msg-user, .chat-row.user, [data-role="user"] {
+    align-items: flex-end !important;
+    align-self: flex-end !important;
+  }
+  .message.assistant, .message.bot, .msg.assistant, .msg.bot, .msg-assistant,
+  .chat-row.assistant, .chat-row.bot, [data-role="assistant"] {
+    align-items: flex-start !important;
+    align-self: flex-start !important;
+  }
+  [data-role="user"] .bubble, [data-role="user"] .msg-text, [data-role="user"] .content,
+  .message.user .bubble, .msg.user .msg-text, .msg-user {
+    max-width: min(78%, 640px) !important;
+    margin-left: auto !important;
+    margin-right: 0 !important;
+    border-bottom-right-radius: 6px !important;
+  }
+  [data-role="assistant"] .bubble, [data-role="assistant"] .msg-text, [data-role="assistant"] .content,
+  .message.assistant .bubble, .message.bot .bubble, .msg-assistant {
+    max-width: min(86%, 760px) !important;
+    margin-left: 0 !important;
+    margin-right: auto !important;
+    border-bottom-left-radius: 6px !important;
+  }
+  [data-role="user"] .msg-actions, [data-role="user"] .message-actions, .msg-user + .msg-actions {
+    justify-content: flex-end !important;
+  }
+  [data-role="assistant"] .msg-actions, [data-role="assistant"] .message-actions, .msg-assistant + .msg-actions {
+    justify-content: flex-start !important;
+  }
+</style>
+
+
+<style id="kemio-feedback-persist-css">
+  .msg-tools .icon-act[title="Good response"].active,
+  .msg-tools .icon-act[title="Bad response"].active,
+  .msg-tools .icon-act.active,
+  [data-kemio-voted="up"] .msg-tools .icon-act[title="Good response"],
+  [data-kemio-voted="down"] .msg-tools .icon-act[title="Bad response"] {
+    opacity: 1 !important;
+    color: #f8fafc !important;
+    background: rgba(56, 189, 248, 0.24) !important;
+    border-color: rgba(56, 189, 248, 0.72) !important;
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 0 14px rgba(56, 189, 248, 0.45) !important;
+    transform: scale(1.06);
+  }
+  .msg-tools .icon-act[title="Good response"].active svg,
+  .msg-tools .icon-act[title="Bad response"].active svg {
+    fill: rgba(56, 189, 248, 0.35);
+    stroke: #e0f2fe;
+  }
+</style>
+</head>
+<body>
+<nav class="rail">
+  <button class="rail-btn active" id="rail-drawer" onclick="toggleDrawer()" title="Sidebar">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+  </button>
+  <button class="rail-btn" id="rail-projects" onclick="openKemioProjectsTab()" title="Projects"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>
+  <button class="rail-btn" onclick="newChat()" title="New chat">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+  </button>
+  <button class="rail-btn" id="rail-incog" onclick="toggleIncognito()" title="Incognito chat">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 11h18M5 11l2-6h10l2 6"/><circle cx="8" cy="16" r="2.5"/><circle cx="16" cy="16" r="2.5"/><path d="M10.5 16h3"/></svg>
+  </button>
+  <button class="rail-btn" onclick="startLiveMode()" title="Voice mode">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+  </button>
+  <div class="rail-spacer"></div>
+  <button class="rail-btn" onclick="openSettings()" title="Settings">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+  </button>
+</nav>
+<div id="drawer-backdrop" onclick="toggleDrawer()"></div>
+<aside class="drawer" id="drawer">
+  <div class="drawer-head kemio-drawer-brand">
+    <div class="kemio-drawer-logo">
+      <svg width="20" height="20" viewBox="0 0 32 32" fill="none"><rect x="2" y="2" width="28" height="28" rx="7" fill="#09090b" stroke="#f4f4f5" stroke-width="2.4"/><path d="M11.5 9.5V22.5M11.5 16L20.5 9.5M14.8 13.7L21 22.5" stroke="#f4f4f5" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>Kemio</span>
+    </div>
+    <div class="kemio-drawer-tools">
+      <button type="button" class="icon-sm" onclick="toggleKemioHistorySearch()" title="Search chats" aria-label="Search chats">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+      </button>
+      <button type="button" class="icon-sm" onclick="toggleDrawer()" title="Toggle sidebar" aria-label="Toggle sidebar">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+      </button>
+    </div>
+  </div>
+  <div id="kemio-hist-search-wrap" style="display:none;margin-bottom:10px;">
+    <input id="kemio-hist-search" type="search" placeholder="Search chats..." oninput="filterKemioHistory(this.value)" style="width:100%;padding:8px 10px;border-radius:9px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:.82rem;outline:none;">
+  </div>
+  <button class="new-btn" onclick="newChat()">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    <span>New chat</span>
+  </button>
+  <div class="drawer-actions">
+    <button type="button" class="drawer-action-btn" id="drawer-incog" onclick="toggleIncognito()">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 11h18M5 11l2-6h10l2 6"/><circle cx="8" cy="16" r="2.5"/><circle cx="16" cy="16" r="2.5"/><path d="M10.5 16h3"/></svg>
+      <span>Incognito</span>
+    </button>
+    <button type="button" class="drawer-action-btn" id="drawer-projects" onclick="openKemioProjectsTab()">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      <span>Projects</span>
+    </button>
+    <button type="button" class="drawer-action-btn" id="drawer-voice" onclick="startLiveMode()">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+      <span>Voice</span>
+    </button>
+  </div>
+  <div id="history-list"></div>
+  <div class="drawer-footer">
+    <button type="button" class="drawer-action-btn" onclick="openSettings()">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span>Settings</span>
+    </button>
+  </div>
+</aside>
+<main>
+  <button type="button" class="kemio-floating-menu" id="kemio-floating-menu" onclick="toggleDrawer()" aria-label="Open menu">☰</button>
+  <header>
+    <div class="brand">
+      <button class="hdr-btn mobile-menu-btn" id="mobile-menu-btn" onclick="toggleDrawer()" aria-label="Open sidebar">☰</button>
+      <div class="brand-mark"><svg width="22" height="22" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="2" width="28" height="28" rx="7" fill="#09090b" stroke="#f4f4f5" stroke-width="2.4"/><path d="M11.5 9.5V22.5M11.5 16L20.5 9.5M14.8 13.7L21 22.5" stroke="#f4f4f5" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <span class="brand-title">Kemio</span>
+      
+    </div>
+    <div class="header-actions">
+      <button class="hdr-btn" id="pwa-install-btn" onclick="installKemioPwa()" title="Install Kemio">Install</button>
+      
+      
+    </div>
+  </header>
+  <div id="scroll-area"><div class="feed" id="feed"></div></div>
+  
+  <button id="scrollBottomBtn" type="button" aria-label="Scroll to bottom">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="12" y1="5" x2="12" y2="19"></line>
+      <polyline points="19 12 12 19 5 12"></polyline>
+    </svg>
+  </button>
+  <div id="kemio-voice-bar" class="kemio-voice-bar" hidden>
+    <button type="button" id="kv-toggle" aria-label="Pause or resume voice">❚❚</button>
+    <span id="kv-time">00:00</span>
+    <div class="kv-wave" id="kv-wave" title="Click to seek" role="slider" aria-label="Seek audio">
+      <span class="kv-bars" id="kv-bars" aria-hidden="true"></span>
+      <span class="kv-progress" id="kv-progress"></span>
+    </div>
+    <button type="button" id="kv-close" aria-label="Close voice player">✕</button>
+  </div>
+  <button type="button" id="kemio-notify-pill" class="kemio-notify-pill" hidden>🔔 Notify me when done</button>
+
+<div class="dock-wrap">
+    <div class="dock">
+      <div id="file-pills"></div>
+      <div id="reply-preview" style="display:none;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;margin-bottom:8px;border-left:3px solid #7c5cff;background:rgba(124,92,255,0.12);border-radius:8px;font-size:13px;">
+  <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+    <strong id="reply-who" style="color:#a78bfa;display:block;font-size:11px;">Replying to Kemio</strong>
+    <span id="reply-snippet" style="opacity:0.85;"></span>
+  </div>
+  <button type="button" onclick="clearReplyQuote()" style="background:none;border:none;color:inherit;cursor:pointer;font-size:16px;padding:2px 6px;">✕</button>
+</div>
+<div class="dock-row">
+  <div class="attach-wrap" id="attach-wrap"><input type="file" id="file-input" multiple hidden /><button type="button" class="dock-action attach-trigger" id="attach-btn" onclick="toggleAttachMenu(event)" title="Attach file or photo" aria-label="Attach file or photo" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button><div class="attach-menu hidden" id="attach-menu" role="menu"><button type="button" class="attach-item" role="menuitem" onclick="triggerFileUpload()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span>Upload file</span></button><button type="button" class="attach-item" role="menuitem" onclick="triggerCameraCapture()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg><span>Take photo</span></button></div></div><textarea id="prompt" rows="1" placeholder="Message Kemio..."></textarea>
+  <button class="tool-icon" id="mic-btn" onclick="toggleMicRecord()" title="Dictate" aria-label="Dictate">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+  </button>
+  <button class="send-btn" id="send-btn" onclick="sendMessage()" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg></button>
+</div>
+</div>
+</div>
+<div class="kemio-ai-disclaimer">Kemio is AI and can make mistakes.</div>
+<div id="live-overlay">
+  <div class="live-top">Kemio VOICE</div>
+  <div class="kemi-orb" id="live-orb"><div class="orb-ring"></div><svg width="60" height="60" viewBox="0 0 64 64"><defs><linearGradient id="kemi-orb-g" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#a855f7"/></linearGradient></defs><circle cx="32" cy="32" r="26" fill="none" stroke="url(#kemi-orb-g)" stroke-width="2.5" stroke-dasharray="110 24"/><path d="M22 17v30M43 17L25 32l18 15" fill="none" stroke="url(#kemi-orb-g)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  <div class="live-caption" id="live-status">Listening...</div>
+  <button class="hdr-btn" style="padding:10px 24px" onclick="stopLiveMode()">End Session</button>
+</div>
+<script src="app.js"></script>
+
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}
+</script>
+
+
+<div id="cam-modal" class="cam-modal hidden" hidden hidden role="dialog" aria-modal="true" aria-label="Camera capture">
+  <div class="cam-card">
+    <div class="cam-head">
+      <span id="cam-status">Camera</span>
+      <button type="button" class="cam-close" onclick="stopKemioCamera(true)">✕</button>
+    </div>
+    <video id="cam-video" autoplay playsinline muted></video>
+    <input type="file" id="cam-fallback-input" accept="image/*" capture="environment" style="display:none" />
+    <div class="cam-actions">
+      <button type="button" class="cam-btn-sec" onclick="flipKemioCamera()">Flip</button>
+      <button type="button" class="cam-btn-pri" onclick="captureKemioPhoto()">Snap Photo</button>
+    </div>
+  </div>
+</div>
+
+<!-- === KEMIO_SETTINGS_MODAL === -->
+<div id="settings-modal" class="kemio-settings-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    
+  <div class="kemio-settings-card">
+    <div class="kemio-settings-head">
+      <h2 id="settings-title">Settings</h2>
+      <button type="button" class="kemio-settings-close" onclick="closeSettings()" aria-label="Close settings">✕</button>
+    </div>
+    <div class="kemio-settings-body">
+      <label class="kemio-field">
+        <span>Appearance</span>
+        <select id="set-theme"><option value="dark">Dark</option><option value="light">Light</option></select>
+      </label>
+      <label class="kemio-field">
+        <span>Notify me when done</span>
+        <input type="checkbox" id="set-notify" />
+      </label>
+      <label class="kemio-field">
+        <span>Your name</span>
+        <input id="set-name" type="text" placeholder="Friend" />
+      </label>
+      <label class="kemio-field">
+        <span>Tone</span>
+        <select id="set-tone">
+          <option value="natural">Natural</option>
+          <option value="concise">Concise</option>
+          <option value="detailed">Detailed</option>
+          <option value="casual">Casual</option>
+        </select>
+      </label>
+      <label class="kemio-field">
+        <span>Custom instructions</span>
+        <textarea id="set-custom" rows="3" placeholder="How should Kemio respond?"></textarea>
+      </label>
+      <label class="kemio-field">
+        <span>Voice</span>
+        <select id="set-voice">
+  <option value="kemio-natural">Kemio Natural</option>
+  <option value="kemio-warm">Kemio Warm</option>
+  <option value="kemio-crisp">Kemio Crisp</option>
+  <option value="kemio-deep">Kemio Deep</option>
+</select>
+      </label>
+      <label class="kemio-field">
+        <span>Speech speed: <strong id="speed-val">1x</strong></span>
+        <input id="set-speed" type="range" min="0.7" max="1.5" step="0.1" value="1" oninput="document.getElementById('speed-val').textContent = this.value + 'x'" />
+      </label>
+      <label class="kemio-check">
+        <input id="set-stream" type="checkbox" />
+        <span>Stream responses</span>
+      </label>
+      <label class="kemio-check">
+        <input id="set-autospeak" type="checkbox" />
+        <span>Auto-speak replies</span>
+      </label>
+    </div>
+    <div class="kemio-settings-actions">
+      <button type="button" class="kemio-btn-sec" onclick="closeSettings()">Cancel</button>
+      <button type="button" class="kemio-btn-pri" onclick="saveSettings()">Save</button>
+    </div>
+  </div>
+</div>
+<!-- === /KEMIO_SETTINGS_MODAL === -->
+
+
+<script>
+function toggleKemioHistorySearch() {
+  const wrap = document.getElementById("kemio-hist-search-wrap");
+  const inp = document.getElementById("kemio-hist-search");
+  if (!wrap) return;
+  const open = wrap.style.display === "none";
+  wrap.style.display = open ? "block" : "none";
+  if (open && inp) inp.focus();
+  else if (inp) { inp.value = ""; filterKemioHistory(""); }
+}
+function filterKemioHistory(q) {
+  const term = (q || "").trim().toLowerCase();
+  document.querySelectorAll("#history-list .hist-item").forEach(el => {
+    el.style.display = !term || el.textContent.toLowerCase().includes(term) ? "" : "none";
+  });
+}
+(function syncKemioFloatingMenu() {
+  const sync = () => {
+    const d = document.getElementById("drawer");
+    const btn = document.getElementById("kemio-floating-menu");
+    if (!d || !btn) return;
+    const isMobile = window.innerWidth <= 768;
+    const hidden = d.classList.contains("hidden");
+    btn.style.display = (isMobile || hidden) ? "inline-flex" : "none";
+    const bd = document.getElementById("drawer-backdrop");
+    if (bd) bd.style.display = (isMobile && !hidden) ? "block" : "none";
+  };
+  window.addEventListener("resize", sync);
+  document.addEventListener("DOMContentLoaded", () => {
+    const d = document.getElementById("drawer");
+    if (d && window.innerWidth <= 768) d.classList.add("hidden");
+    if (d) new MutationObserver(sync).observe(d, { attributes: true, attributeFilter: ["class"] });
+    sync();
+  });
+})();
+</script>
+
+<script>
+(function guardMobileDrawer() {
+  let lastToggle = 0;
+  const orig = window.toggleDrawer;
+  if (typeof orig === "function") {
+    window.toggleDrawer = function(...args) {
+      const now = Date.now();
+      if (now - lastToggle < 260) return;
+      lastToggle = now;
+      return orig.apply(this, args);
+    };
+  }
+  document.addEventListener("click", (e) => {
+    if (window.innerWidth > 768) return;
+    const d = document.getElementById("drawer");
+    const menu = document.getElementById("kemio-floating-menu");
+    if (!d || d.classList.contains("hidden")) return;
+    if (menu && menu.contains(e.target)) {
+      lastToggle = Date.now();
+    }
+  }, true);
+})();
+</script>
+</body>
+</html>
