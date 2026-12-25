@@ -609,6 +609,7 @@ async function speakLiveReply(rawText) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: clean }),
     });
+    if (!ttsRes.ok) throw new Error(`TTS ${ttsRes.status}`);
     if (ttsRes.ok) {
       const data = await ttsRes.json();
       if (data?.audio_url && liveActive) {
