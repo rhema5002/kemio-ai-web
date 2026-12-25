@@ -664,6 +664,31 @@ async function startLiveMode() {
     liveHistory = [];
     liveNoiseFloor = 12;
     listenLiveTurn();
+    queueMicrotask(() => {
+      try {
+        if (liveActive && (!liveAudioCtx || liveAudioCtx.state === "closed") && liveStream) {
+          liveAudioCtx = new AudioContext();
+          const src = liveAudioCtx.createMediaStreamSource(liveStream);
+          const analyser = liveAudioCtx.createAnalyser();
+          analyser.fftSize = 256;
+          src.connect(analyser);
+          const data = new Uint8Array(analyser.frequencyBinCount);
+          const orb = document.getElementById("live-orb");
+          (function tick() {
+            if (!liveActive) return;
+            analyser.getByteFrequencyData(data);
+            const avg = data.reduce((a, b) => a + b, 0) / data.length;
+            liveVoiceEnergy = avg;
+            const isSpeakingNow = Boolean(liveAbortCtrl || window.kemioLiveAudio || speechSynthesis.speaking);
+            if (!isSpeakingNow && avg < liveNoiseFloor + 10) {
+              liveNoiseFloor = liveNoiseFloor * 0.94 + avg * 0.06;
+            }
+            if (orb) orb.style.transform = `scale(${(1 + Math.min(avg / 75, 0.35)).toFixed(2)})`;
+            liveAnimId = requestAnimationFrame(tick);
+          })();
+        }
+      } catch {}
+    });
   } catch (err) {
     liveActive = false;
     if (st) {
@@ -772,7 +797,7 @@ function listenLiveTurn() {
       st.textContent = code === "not-allowed" ? "Mic permission blocked." : `Mic: ${code}`;
     }
     if (liveActive && !liveMuted && code !== "not-allowed") {
-      setTimeout(listenLiveTurn, 350);
+      setTimeout(listenLiveTurn, 120);
     }
   };
 
@@ -834,7 +859,7 @@ function listenLiveTurn() {
   try {
     liveRec.start();
   } catch {
-    setTimeout(listenLiveTurn, 400);
+    setTimeout(listenLiveTurn, 150);
   }
 }
 function classifyPromptTier(text, hasFiles = false) {
