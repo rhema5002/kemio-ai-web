@@ -508,7 +508,14 @@ async function startLiveMode() {
     return;
   }
   try {
-    liveStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    liveStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+      },
+    });
     liveActive = true;
     listenLiveTurn();
   } catch (err) {
@@ -558,14 +565,38 @@ function listenLiveTurn() {
   }
   liveRec = new SR(); liveRec.lang = "en-US"; liveRec.interimResults = true; liveRec.continuous = false;
   let heardText = "", interrupted = false;
+  let liveNoiseAvg = 0;
+  const origTick = analyser => {
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    (function tick() {
+      if (!liveActive) return;
+      analyser.getByteFrequencyData(data);
+      const avg = data.reduce((a, b) => a + b, 0) / data.length;
+      liveNoiseAvg = liveNoiseAvg * 0.85 + avg * 0.15;
+      orb.style.transform = `scale(${(1 + Math.min(avg / 80, 0.3)).toFixed(2)})`;
+      liveAnimId = requestAnimationFrame(tick);
+    })();
+  };
+  void origTick;
   liveRec.onresult = e => {
     let interim = "";
+    let bestConf = 0;
+    let hasFinalSpeech = false;
     for (let i = e.resultIndex; i < e.results.length; i++) {
-      const t = e.results[i][0].transcript;
-      if (e.results[i].isFinal) heardText += t; else interim += t;
+      const alt = e.results[i][0];
+      const t = alt.transcript || "";
+      bestConf = Math.max(bestConf, alt.confidence || 0);
+      if (e.results[i].isFinal) {
+        heardText += t;
+        if (t.trim().split(/\s+/).length >= 2 || t.trim().length >= 6) hasFinalSpeech = true;
+      } else {
+        interim += t;
+      }
     }
     const liveText = (heardText || interim).trim();
-    if (liveText && liveAbortCtrl) {
+    const wordCount = liveText ? liveText.split(/\s+/).length : 0;
+    const looksLikeVoice = (hasFinalSpeech && bestConf >= 0.55) || (wordCount >= 3 && bestConf >= 0.65);
+    if (liveAbortCtrl && looksLikeVoice) {
       interrupted = true;
       interruptLiveReply();
     }
