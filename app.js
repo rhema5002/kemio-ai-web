@@ -226,18 +226,31 @@ function saveSettings() {
   localStorage.setItem("kemi_prefs_v1", JSON.stringify(prefs));
   closeSettings(); renderFeed();
 }
+function cleanSpeechText(text) {
+  let t = String(text || "");
+  t = t.replace(/<think>[\s\S]*?<\/think>/gi, " ").replace(/<think>[\s\S]*$/gi, " ");
+  t = t.replace(/```[\s\S]*?```/g, " code block ");
+  try {
+    t = t.replace(/[\p{Extended_Pictographic}\p{Emoji_Presentation}\uFE0F\u200D]/gu, " ");
+  } catch {
+    t = t.replace(/[\u{1F1E0}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F\u200D]/gu, " ");
+  }
+  t = t.replace(/[*#_`>|~]/g, " ").replace(/\bKEMI\b/gi, "Keh-mee");
+  return t.replace(/\s+/g, " ").trim();
+}
+
 function browserSpeak(text) {
   if (typeof window.playKemioNeuralTTS === "function") {
     window.playKemioNeuralTTS(text);
     return;
   }
-  const clean = String(text || "").replace(/[\s\S]*/g, (m) => m).replace(/```[\s\S]*?```/g, " code block ").replace(/[*#_`>|]/g, "").replace(/\bKEMI\b/gi, "Keh-mee");
+  const clean = cleanSpeechText(text);
   const u = new SpeechSynthesisUtterance(clean); u.rate = prefs.speed || 1.0;
   const v = speechSynthesis.getVoices().find(x => x.name === prefs.voice); if (v) u.voice = v;
   speechSynthesis.speak(u);
 }
 async function speakText(text, url) {
-  if (url) { new Audio(window.kemioClient.resolveUrl(url)).play().catch(() => browserSpeak(text)); return; }
+  if (url) { new Audio(window.kemioClient.resolveUrl(url)).play().catch(() => browserSpeak(cleanSpeechText(text))); return; }
   if (!text) return;
   try {
     const { audioSrc } = await window.kemioClient.synthesizeSpeech({ text, voice: prefs.voice || "female" });
@@ -1359,6 +1372,9 @@ window.kemioSpeak = async (text, el, voice = "female") => {
     }
 
     window.speechSynthesis.speak = function (utterance) {
+      if (utterance && typeof utterance.text === "string") {
+        utterance.text = cleanSpeechText(utterance.text);
+      }
       stopTicker();
       const text = String(utterance?.text || "");
       const rate = Number(utterance?.rate || 1) || 1;
@@ -1488,6 +1504,9 @@ window.kemioSpeak = async (text, el, voice = "female") => {
     }
 
     window.speechSynthesis.speak = function (utterance) {
+      if (utterance && typeof utterance.text === "string") {
+        utterance.text = cleanSpeechText(utterance.text);
+      }
       try {
         const preset = (window.prefs && window.prefs.voice) || localStorage.getItem("kemio_voice") || "kemio-natural";
         const voice = pickBestVoice(preset);
