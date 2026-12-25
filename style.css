@@ -1128,3 +1128,8 @@ header .header-actions button {
     opacity: 1 !important;
   }
 }
+
+#live-overlay.open ~ #kemio-voice-bar,
+body.live-active #kemio-voice-bar {
+  display: none !important;
+}

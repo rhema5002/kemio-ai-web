@@ -415,7 +415,7 @@ function appendMessage(m) {
     lb.title = "Listen";
     lb.innerHTML = ICON_SPEAK;
     lb.onclick = () => {
-      if (typeof window.kemioPlayVoice === "function") window.kemioPlayVoice(m.content || "");
+      if (!liveActive && typeof window.kemioPlayVoice === "function") window.kemioPlayVoice(m.content || "");
       else speakText(m.content, m.audio || "");
     };
 
@@ -636,9 +636,13 @@ async function speakLiveReply(rawText) {
 
 async function startLiveMode() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const voiceBar = document.getElementById("kemio-voice-bar");
+  if (voiceBar) { voiceBar.hidden = true; voiceBar.style.display = "none"; }
   const ov = document.getElementById("live-overlay");
   const st = document.getElementById("live-status");
   if (ov) {
+  const voiceBar = document.getElementById("kemio-voice-bar");
+  if (voiceBar) { voiceBar.hidden = true; voiceBar.style.display = "none"; }
     ov.classList.add("open");
     ov.style.display = "flex";
     ensureLiveControls(ov);
@@ -1055,6 +1059,11 @@ window.kemioSpeak = async (text, el, voice = "female") => {
   };
 
   window.kemioPlayVoice = (text) => {
+    if (typeof liveActive !== "undefined" && liveActive) {
+      const bar = document.getElementById("kemio-voice-bar");
+      if (bar) { bar.hidden = true; bar.style.display = "none"; }
+      return;
+    }
     if (!bar || !text) return;
     stopTransport();
     player = {
