@@ -513,7 +513,6 @@ async function startLiveMode() {
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
-        channelCount: 1,
       },
     });
     liveActive = true;
@@ -595,14 +594,18 @@ function listenLiveTurn() {
     }
     const liveText = (heardText || interim).trim();
     const wordCount = liveText ? liveText.split(/\s+/).length : 0;
-    const looksLikeVoice = (hasFinalSpeech && bestConf >= 0.55) || (wordCount >= 3 && bestConf >= 0.65);
+    const looksLikeVoice = (hasFinalSpeech && (bestConf === 0 || bestConf >= 0.45)) || (wordCount >= 2 && (bestConf === 0 || bestConf >= 0.5));
     if (liveAbortCtrl && looksLikeVoice) {
       interrupted = true;
       interruptLiveReply();
     }
     st.textContent = liveText || "Listening...";
   };
-  liveRec.onerror = () => { if (liveActive) setTimeout(listenLiveTurn, 250); };
+  liveRec.onerror = (ev) => {
+    const code = ev?.error || "unknown";
+    if (st && liveActive) st.textContent = code === "not-allowed" ? "Mic permission blocked." : `Mic: ${code}`;
+    if (liveActive && code !== "not-allowed") setTimeout(listenLiveTurn, 500);
+  };
   liveRec.onend = async () => {
     if (!liveActive) return;
     const spokenText = heardText.trim();
