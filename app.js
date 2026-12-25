@@ -508,8 +508,13 @@ async function startLiveMode() {
     console.warn("Live mode mic error:", err);
   }
 }
+let liveAbortCtrl = null;
+function interruptLiveReply() {
+  if (liveAbortCtrl) { try { liveAbortCtrl.abort(); } catch {} liveAbortCtrl = null; }
+  if ("speechSynthesis" in window) { try { speechSynthesis.cancel(); } catch {} }
+}
 function stopLiveMode() {
-  liveActive = false; if (liveAnimId) cancelAnimationFrame(liveAnimId);
+  liveActive = false; interruptLiveReply(); if (liveAnimId) cancelAnimationFrame(liveAnimId);
   if (liveRec) { try { liveRec.abort(); } catch {} liveRec = null; }
   if (liveStream) liveStream.getTracks().forEach(t => t.stop());
   if (liveAudioCtx) liveAudioCtx.close().catch(() => {});
@@ -527,21 +532,86 @@ function listenLiveTurn() {
     analyser.fftSize = 512; src.connect(analyser); const data = new Uint8Array(analyser.frequencyBinCount);
     (function tick() { if (!liveActive) return; analyser.getByteFrequencyData(data); const avg = data.reduce((a, b) => a + b, 0) / data.length; orb.style.transform = `scale(${(1 + Math.min(avg / 80, 0.3)).toFixed(2)})`; liveAnimId = requestAnimationFrame(tick); })();
   }
-  liveRec = new SR(); liveRec.lang = "en-US"; liveRec.interimResults = true; liveRec.continuous = false; let heardText = "";
-  liveRec.onresult = e => { let interim = ""; for (let i = e.resultIndex; i < e.results.length; i++) { const t = e.results[i][0].transcript; if (e.results[i].isFinal) heardText += t; else interim += t; } st.textContent = (heardText || interim).trim() || "Listening..."; };
-  liveRec.onerror = () => { if (liveActive) setTimeout(listenLiveTurn, 400); };
+  const ov = document.getElementById("live-overlay");
+  if (ov && !ov.dataset.bargeBound) {
+    ov.dataset.bargeBound = "1";
+    ov.addEventListener("pointerdown", (ev) => {
+      if (!liveActive) return;
+      if (ev.target.closest("button, [data-close-live], .close-btn")) return;
+      interruptLiveReply();
+      try { liveRec?.abort(); } catch {}
+      listenLiveTurn();
+    });
+  }
+  liveRec = new SR(); liveRec.lang = "en-US"; liveRec.interimResults = true; liveRec.continuous = false;
+  let heardText = "", interrupted = false;
+  liveRec.onresult = e => {
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const t = e.results[i][0].transcript;
+      if (e.results[i].isFinal) heardText += t; else interim += t;
+    }
+    const liveText = (heardText || interim).trim();
+    if (liveText && liveAbortCtrl) {
+      interrupted = true;
+      interruptLiveReply();
+    }
+    st.textContent = liveText || "Listening...";
+  };
+  liveRec.onerror = () => { if (liveActive) setTimeout(listenLiveTurn, 250); };
   liveRec.onend = async () => {
-    if (!liveActive) return; const spokenText = heardText.trim(); if (!spokenText) { listenLiveTurn(); return; }
-    st.textContent = "Thinking...";
+    if (!liveActive) return;
+    const spokenText = heardText.trim();
+    if (!spokenText) { listenLiveTurn(); return; }
+    interruptLiveReply();
+    const ctrl = new AbortController();
+    liveAbortCtrl = ctrl;
+    interrupted = false;
+    st.textContent = "Replying...";
     try {
-      const res = await fetch(`${API_BASE}/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: spokenText + "\n[Reply briefly in 1-2 sentences.]", messages: [{ role: "user", content: spokenText + "\n[Reply briefly in 1-2 sentences.]" }], voice_reply: false }) });
-      const d = await res.json(); if (!liveActive) return; const reply = d.reply || d.detail || ""; st.textContent = reply;
-      if ("speechSynthesis" in window && reply) { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(reply.replace(/[*#_`]/g, "").replace(/\bKEMI\b/gi, "Keh-mee")); u.rate = prefs.speed || 1.0; u.onend = () => { if (liveActive) listenLiveTurn(); }; speechSynthesis.speak(u); }
-      else setTimeout(() => { if (liveActive) listenLiveTurn(); }, 2500);
-    } catch (err) { st.textContent = "Error: " + err.message; setTimeout(() => { if (liveActive) listenLiveTurn(); }, 2000); }
+      const prompt = spokenText + "\n[Reply directly in 1-2 short sentences. No thinking tags.]";
+      const res = await fetch(`${API_BASE}/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          message: prompt,
+          messages: [{ role: "user", content: prompt }],
+          voice_reply: false,
+          enable_thinking: false,
+          thinking: false,
+          max_tokens: 180,
+        }),
+      });
+      const d = await res.json();
+      if (!liveActive || ctrl.signal.aborted || interrupted) return;
+      const raw = d.reply || d.detail || "";
+      const reply = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/<think>[\s\S]*$/gi, "").trim();
+      st.textContent = reply || "Listening...";
+      if (liveActive) setTimeout(() => { if (liveActive && !liveAbortCtrl) listenLiveTurn(); }, 400);
+    } catch (err) {
+      if (err?.name === "AbortError" || interrupted) {
+        if (liveActive) listenLiveTurn();
+        return;
+      }
+      st.textContent = "Error: " + err.message;
+      setTimeout(() => { if (liveActive) listenLiveTurn(); }, 1500);
+    } finally {
+      if (liveAbortCtrl === ctrl) liveAbortCtrl = null;
+    }
   };
   liveRec.start();
 }
+function classifyPromptTier(text, hasFiles = false) {
+  const clean = String(text || "").trim();
+  const words = clean ? clean.split(/\s+/).length : 0;
+  const heavy = hasFiles || Boolean(window.kemioDeepMode) || words > 28 ||
+    /```|\b(debug|architect|algorithm|complexity|prove|derive|refactor|compare|explain why|step by step|full code|sql|regex)\b/i.test(clean);
+  return heavy
+    ? { tier: "heavy", enable_thinking: true, max_tokens: 1200, timeoutMs: 25000 }
+    : { tier: "fast", enable_thinking: false, max_tokens: 180, timeoutMs: 6000 };
+}
+
 function buildStyleHint(text) {
   const shortHint = text.split(/\s+/).length <= 8 ? "Keep your answer short (1-2 sentences max)." : "";
   const hints = { natural: "", concise: "Be brief and direct.", technical: "Respond with clean technical precision.", creative: "Use vivid phrasing." };
@@ -576,12 +646,18 @@ async function sendMessage() {
       const res = await fetch(`${API_BASE}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: userPayload,
-          messages: [...recentHist, { role: "user", content: userPayload }],
-          deep: Boolean(window.kemioDeepMode),
-          voice_reply: false,
-        }),
+        body: (() => {
+          const cfg = classifyPromptTier(text, files.length > 0);
+          return JSON.stringify({
+            message: userPayload,
+            messages: [...recentHist, { role: "user", content: userPayload }],
+            deep: cfg.tier === "heavy",
+            tier: cfg.tier,
+            enable_thinking: cfg.enable_thinking,
+            max_tokens: cfg.max_tokens,
+            voice_reply: false,
+          });
+        })(),
         signal: abortCtrl.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
