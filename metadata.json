@@ -1,0 +1,11 @@
+{
+  "name": "Kemio AI",
+  "description": "Responsive AI chat workspace and Kemio Live voice, vision, and screen-sharing overlay powered by the Kemio Router.",
+  "requestFramePermissions": [
+    "microphone",
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
