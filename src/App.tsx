@@ -713,6 +713,12 @@ export default function App() {
 
       const maxHistoryMessages = isLiveTurn ? 4 : 12;
       const requestTier: KemioTier = isLiveTurn ? 'fast' : normalizeTier(s.tier);
+      const outgoingImageUrls: string[] = [
+        ...(opts.frameDataUrl ? [opts.frameDataUrl] : []),
+        ...outgoingAttachments
+          .filter((a) => a.kind === 'image' && a.dataUrl)
+          .map((a) => a.dataUrl as string),
+      ];
       const sharedChatPayload = {
         message: wireContent,
         messages: nextWireMessages,
@@ -721,9 +727,10 @@ export default function App() {
         max_tokens: isLiveTurn ? 180 : 512,
         voice_reply: isLiveTurn ? false : Boolean(s.voiceReply),
         maxHistoryMessages,
+        ...(outgoingImageUrls.length > 0 ? { images: outgoingImageUrls } : {}),
       };
-      // Use the exact same streaming chat pipeline for both text chat and Live voice mode
-      const useSseStream = !opts.frameDataUrl;
+      // Use non-streaming /chat when images are attached so vision payloads aren't dropped
+      const useSseStream = !opts.frameDataUrl && outgoingImageUrls.length === 0;
 
       if (useSseStream) {
         const assistantId = createId();

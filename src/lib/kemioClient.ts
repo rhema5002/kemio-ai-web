@@ -498,8 +498,17 @@ export async function sendChat(
 ): Promise<KemioChatResponse> {
   const coreBody = buildCanonicalChatBody(req);
 
-  const hasFrame = Boolean(req.frameDataUrl);
-  const bodyWithFrame = hasFrame ? { ...coreBody, image: req.frameDataUrl } : coreBody;
+  const reqImages = Array.isArray((req as { images?: unknown }).images)
+    ? ((req as { images?: string[] }).images || []).filter(Boolean)
+    : [];
+  const allImages = [
+    ...(req.frameDataUrl ? [req.frameDataUrl] : []),
+    ...reqImages,
+  ];
+  const bodyWithFrame =
+    allImages.length > 0
+      ? { ...coreBody, image: allImages[0], images: allImages }
+      : coreBody;
 
   const attempt = async (payload: Record<string, unknown>) => {
     const { signal: combinedSignal, cleanup, didTimeout } = combineSignals(signal, timeoutMs);
@@ -707,7 +716,16 @@ export async function streamChat(
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(
+          Array.isArray((req as { images?: unknown }).images) &&
+            (req as { images?: string[] }).images!.length > 0
+            ? {
+                ...body,
+                image: (req as { images?: string[] }).images![0],
+                images: (req as { images?: string[] }).images,
+              }
+            : body
+        ),
       signal: combinedSignal,
     });
 
