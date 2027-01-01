@@ -715,7 +715,7 @@ export default function App() {
       const requestTier: KemioTier = isLiveTurn ? 'fast' : normalizeTier(s.tier);
       const outgoingImageUrls: string[] = [
         ...(opts.frameDataUrl ? [opts.frameDataUrl] : []),
-        ...outgoingAttachments
+        ...(opts.attachments ?? [])
           .filter((a) => a.kind === 'image' && a.dataUrl)
           .map((a) => a.dataUrl as string),
       ];
