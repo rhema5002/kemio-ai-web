@@ -559,6 +559,7 @@ export async function sendChat(
 
   // If the router rejects or crashes on the optional image field,
   // retry cleanly with only the canonical 6 core fields so the user still gets an answer.
+  const hasFrame = Boolean(req?.frameDataUrl || (bodyWithFrame as any)?.image);
   if (hasFrame && (first.status === 400 || first.status === 422 || first.status === 500)) {
     const retry = await attempt(coreBody);
     if (retry.ok) {
