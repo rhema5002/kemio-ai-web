@@ -1,7 +1,19 @@
+export function encodeUtf8Base64(value: string): string {
+  if (!value) return "";
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 export interface IngestResult {
   manifest: Array<{ file: string; bytes?: number; entries?: string[]; total_entries?: number }>;
   warnings: string[];
-  context_text: string;
+  context_text?: string;
+  context_b64?: string;
 }
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
