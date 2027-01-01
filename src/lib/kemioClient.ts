@@ -670,16 +670,7 @@ export function createStreamTokenAssembler() {
 
 let streamRejectsRoutingFields = false;
 const STREAM_UNAVAILABLE_KEY = 'kemio_stream_unavailable';
-let streamEndpointUnavailable =
-  (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-    ?.VITE_DISABLE_CHAT_STREAM === 'true' ||
-  (() => {
-    try {
-      return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(STREAM_UNAVAILABLE_KEY) === '1';
-    } catch {
-      return false;
-    }
-  })();
+let streamEndpointUnavailable = true;
 
 function markStreamUnavailable(): void {
   streamEndpointUnavailable = true;
