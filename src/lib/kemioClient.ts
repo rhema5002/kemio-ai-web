@@ -669,6 +669,28 @@ export function createStreamTokenAssembler() {
 }
 
 let streamRejectsRoutingFields = false;
+const STREAM_UNAVAILABLE_KEY = 'kemio_stream_unavailable';
+let streamEndpointUnavailable =
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+    ?.VITE_DISABLE_CHAT_STREAM === 'true' ||
+  (() => {
+    try {
+      return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(STREAM_UNAVAILABLE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  })();
+
+function markStreamUnavailable(): void {
+  streamEndpointUnavailable = true;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(STREAM_UNAVAILABLE_KEY, '1');
+    }
+  } catch {
+    // ignore storage restrictions
+  }
+}
 
 /**
  * Primary SSE streaming client for standard text chats via POST /chat/stream.
@@ -681,6 +703,41 @@ export async function streamChat(
   signal?: AbortSignal,
   inactivityTimeoutMs = 90_000
 ): Promise<KemioStreamDonePayload> {
+  const reqImages = Array.isArray((req as { images?: unknown }).images)
+    ? ((req as { images?: string[] }).images || []).filter(Boolean)
+    : [];
+
+  const runFallbackChat = async (): Promise<KemioStreamDonePayload> => {
+    const fallbackReq = {
+      ...buildCanonicalChatBody({
+        message: req.message,
+        messages: req.messages,
+        tier: req.tier,
+        enable_thinking: req.enable_thinking,
+        max_tokens: req.max_tokens,
+        voice_reply: req.voice_reply,
+        maxHistoryMessages: req.maxHistoryMessages,
+      }),
+      ...(reqImages.length > 0 ? { image: reqImages[0], images: reqImages } : {}),
+    } as KemioChatRequest;
+    const fallback = await sendChat(fallbackReq, signal);
+    const donePayload: KemioStreamDonePayload = {
+      reply: sanitizeToolCallXml(fallback.reply),
+      thinking: fallback.thinking,
+      model: fallback.model,
+      tier: fallback.tier,
+      tools_used: fallback.tools_used,
+      artifacts: fallback.artifacts,
+      sources: fallback.sources,
+    };
+    callbacks.onDone?.(donePayload);
+    return donePayload;
+  };
+
+  if (streamEndpointUnavailable) {
+    return runFallbackChat();
+  }
+
   const {
     signal: combinedSignal,
     reset: resetInactivity,
@@ -751,35 +808,11 @@ export async function streamChat(
     throw new KemioApiError(buildUnreachableError());
   }
 
-  // Fallback to POST /chat ONLY on HTTP 404 or 405
+  // Fallback to POST /chat ONLY on HTTP 404 or 405, and cache unavailability
   if (response.status === 404 || response.status === 405) {
+    markStreamUnavailable();
     cleanup();
-    const fallback = await sendChat(
-      {
-        ...buildCanonicalChatBody({
-          message: req.message,
-          messages: req.messages,
-          tier: req.tier,
-          enable_thinking: req.enable_thinking,
-          max_tokens: req.max_tokens,
-          voice_reply: req.voice_reply,
-          maxHistoryMessages: req.maxHistoryMessages,
-        }),
-        maxHistoryMessages: req.maxHistoryMessages,
-      },
-      signal
-    );
-    const donePayload: KemioStreamDonePayload = {
-      reply: sanitizeToolCallXml(fallback.reply),
-      thinking: fallback.thinking,
-      model: fallback.model,
-      tier: fallback.tier,
-      tools_used: fallback.tools_used,
-      artifacts: fallback.artifacts,
-      sources: fallback.sources,
-    };
-    callbacks.onDone?.(donePayload);
-    return donePayload;
+    return runFallbackChat();
   }
 
   if (!response.ok) {
