@@ -38,6 +38,7 @@ import {
   sendChat,
   streamChat,
 } from './lib/kemioClient';
+import { buildPromptWithContext, ingestFiles, partitionFiles } from './lib/kemioIngest';
 import { speakText, type SpeechController } from './lib/speech';
 import {
   clearDraft,
@@ -153,6 +154,24 @@ const TIER_OPTIONS: Array<{
     enableThinking: true,
   },
 ];
+
+
+const __kemioIngestAndMerge = async (
+  rawMessage: string,
+  attachedFiles?: File[] | FileList | null,
+  signal?: AbortSignal,
+): Promise<string> => {
+  const list = attachedFiles ? Array.from(attachedFiles) : [];
+  if (!list.length) return rawMessage;
+  const { documents, videos } = partitionFiles(list);
+  const toIngest = [...documents, ...videos];
+  if (!toIngest.length) return rawMessage;
+  const routerUrl =
+    (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+      ?.VITE_KEMIO_ROUTER_URL || 'https://kemio-router.onrender.com';
+  const ingested = await ingestFiles(routerUrl, toIngest, signal);
+  return buildPromptWithContext(rawMessage, ingested.context_text);
+};
 
 export default function App() {
   const [conversations, setConversations] = useState<Conversation[]>(() => loadConversations());
@@ -1193,6 +1212,16 @@ export default function App() {
     );
 
     const valid = loaded.filter((item): item is ChatAttachment => item !== null);
+      const needsIngestFiles = files.filter((f, i) => loaded[i]?.kind === "file" && !loaded[i]?.textContent);
+      if (needsIngestFiles.length > 0) {
+        try {
+          const u = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_KEMIO_ROUTER_URL || "https://kemio-router.onrender.com";
+          const ing = await ingestFiles(u, needsIngestFiles);
+          const txt = ing.context_text?.trim();
+          const doc = valid.find((x) => x.kind === "file" && !x.textContent);
+          if (txt && doc) doc.textContent = txt.length > MAX_ATTACHMENT_TEXT_CHARS ? txt.slice(0, MAX_ATTACHMENT_TEXT_CHARS) + "\n…[truncated]" : txt;
+        } catch (e) { console.warn("[kemioIngest failed]", e); }
+      }
     if (valid.length > 0) {
       setPendingAttachments((prev) => [...prev, ...valid]);
       textareaRef.current?.focus();
@@ -2231,7 +2260,7 @@ export default function App() {
             <input
               ref={cameraInputRef}
               type="file"
-              accept="image/*"
+              accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.xlsm,.csv,.tsv,.txt,.md,.json,.py,.js,.ts,.tsx,.html,.css,.sql,.zip,.accdb,.mdb"
               capture="environment"
               onChange={(e) => void handleImagesSelected(e)}
               className="hidden"
@@ -2240,7 +2269,7 @@ export default function App() {
             <input
               ref={photosInputRef}
               type="file"
-              accept="image/*"
+              accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.xlsm,.csv,.tsv,.txt,.md,.json,.py,.js,.ts,.tsx,.html,.css,.sql,.zip,.accdb,.mdb"
               multiple
               onChange={(e) => void handleImagesSelected(e)}
               className="hidden"
