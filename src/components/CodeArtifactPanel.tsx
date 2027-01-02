@@ -105,6 +105,7 @@ export function CodeArtifactPanel({
   const fixAbortRef = useRef<AbortController | null>(null);
   const isFixingRef = useRef(false);
   const autoFixAttemptsRef = useRef(0);
+  const lastAutoErrorSigRef = useRef('');
   const pendingErrorsRef = useRef<string[]>([]);
   const errorDebounceRef = useRef<number | null>(null);
   const fixedCheckTimerRef = useRef<number | null>(null);
@@ -149,6 +150,29 @@ export function CodeArtifactPanel({
 
       if (!isManual) {
         if (!autoFixEnabledRef.current) return;
+
+        if (/\b(SyntaxError|IndentationError|TabError)\b/.test(trimmedError)) {
+          setFixState({
+            status: 'exhausted',
+            attempt: autoFixAttemptsRef.current,
+            message: 'Syntax/indentation error detected — auto-fix paused (click Repair to fix manually).',
+          });
+          return;
+        }
+
+        const errorSig = trimmedError
+          .replace(/File "[^"]+", line \d+/g, 'File <loc>')
+          .slice(0, 240);
+
+        if (lastAutoErrorSigRef.current === errorSig) {
+          setFixState({
+            status: 'exhausted',
+            attempt: autoFixAttemptsRef.current,
+            message: 'Repeated error detected — auto-fix stopped to prevent a loop.',
+          });
+          return;
+        }
+
         if (autoFixAttemptsRef.current >= MAX_AUTO_FIX_ATTEMPTS) {
           setFixState({
             status: 'exhausted',
@@ -157,8 +181,11 @@ export function CodeArtifactPanel({
           });
           return;
         }
+
+        lastAutoErrorSigRef.current = errorSig;
         autoFixAttemptsRef.current += 1;
       } else {
+        lastAutoErrorSigRef.current = '';
         autoFixAttemptsRef.current = Math.min(
           MAX_AUTO_FIX_ATTEMPTS,
           autoFixAttemptsRef.current + 1

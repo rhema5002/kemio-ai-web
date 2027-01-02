@@ -181,7 +181,7 @@ const __kemioIngestAndMerge = async (
     (import.meta as unknown as { env?: Record<string, string | undefined> }).env
       ?.VITE_KEMIO_ROUTER_URL || 'https://kemio-router.onrender.com';
   const ingested = await ingestFiles(routerUrl, toIngest, signal);
-  return buildPromptWithContext(rawMessage, ingested.context_text);
+  return buildPromptWithContext(rawMessage, ingested.context_text ?? '');
 };
 
 export default function App() {
