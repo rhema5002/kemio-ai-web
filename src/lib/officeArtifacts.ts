@@ -2877,7 +2877,8 @@ export function detectStructuredMessageArtifact(
 ): DetectedMessageArtifact | null {
   const trimmed = (content || '').trim();
   const promptIntent = inferArtifactKindFromPrompt(opts.promptHint);
-  const minLen = opts.isStreaming ? (promptIntent ? 1 : 12) : promptIntent ? 30 : 80;
+  if (!promptIntent) return null;
+  const minLen = opts.isStreaming ? 1 : 30;
   if (!trimmed || trimmed.length < minLen) return null;
 
   // Skip if the message already has a fenced artifact or runnable code block (fences render their own cards)
@@ -3391,6 +3392,7 @@ export function detectArtifactType(
     if (fencedKind !== 'code') return fencedKind;
     return 'code';
   }
+  if (!inferArtifactKindFromPrompt(opts.promptHint)) return null;
 
   const structured = detectStructuredMessageArtifact(text, {
     isStreaming: opts.isStreaming,
